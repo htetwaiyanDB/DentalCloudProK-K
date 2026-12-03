@@ -3565,7 +3565,7 @@ const App: React.FC = () => {
     }
   };
 
-  const handleTreatmentSubmit = async (treatment: TreatmentType, chargeLines?: TreatmentChargeLine[]) => {
+  const handleTreatmentSubmit = async (treatment: TreatmentType, chargeLines?: TreatmentChargeLine[], patientNote?: string) => {
     if (!selectedPatient) return;
     if (!useFlatRate && selectedTeeth.length === 0) {
       alert('Please select at least one tooth, or enable ALL TEETH before recording this treatment.');
@@ -3597,6 +3597,7 @@ const App: React.FC = () => {
           treatment_type_id: treatment.id,
           teeth: line.teeth,
           description: treatment.name,
+          patientNote,
           cost: lineCost,
           standardCost,
           discountAmount: treatmentDiscountAmount,

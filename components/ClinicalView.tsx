@@ -50,7 +50,7 @@ interface ClinicalViewProps {
   onSelectTeeth: (teeth: number[]) => void;
   onDoctorChange: (doctorId: string) => void;
   onDeselectAll: () => void;
-  onTreatmentSubmit: (t: TreatmentType, chargeLines?: TreatmentChargeLine[]) => Promise<void>;
+  onTreatmentSubmit: (t: TreatmentType, chargeLines?: TreatmentChargeLine[], patientNote?: string) => Promise<void>;
   onPaymentRequest: (treatments: ClinicalRecord[]) => void;
   onOpenPaymentReceipt?: (payment: PaymentRecord) => void;
   onServiceFeeRequest?: () => void;
@@ -182,6 +182,7 @@ const ClinicalView: React.FC<ClinicalViewProps> = ({
   const [selectedTreatmentForCharge, setSelectedTreatmentForCharge] = React.useState<TreatmentType | null>(null);
   const [treatmentChargeInputs, setTreatmentChargeInputs] = React.useState<string[]>([]);
   const [overallTreatmentDiscountInput, setOverallTreatmentDiscountInput] = React.useState('0');
+  const [treatmentPatientNote, setTreatmentPatientNote] = React.useState('');
   const [isRecordingTreatment, setIsRecordingTreatment] = React.useState(false);
   const [isSavingNextAppointment, setIsSavingNextAppointment] = React.useState(false);
   const [showPatientReport, setShowPatientReport] = React.useState(false);
@@ -424,6 +425,7 @@ const ClinicalView: React.FC<ClinicalViewProps> = ({
     setSelectedTreatmentForCharge(treatment);
     setTreatmentChargeInputs(chargeLines.map((line) => String(line.cost)));
     setOverallTreatmentDiscountInput('0');
+    setTreatmentPatientNote('');
     setTreatmentSearchTerm('');
     setShowTreatmentDropdown(false);
   };
@@ -458,6 +460,7 @@ const ClinicalView: React.FC<ClinicalViewProps> = ({
     setSelectedTreatmentForCharge(null);
     setTreatmentChargeInputs([]);
     setOverallTreatmentDiscountInput('0');
+    setTreatmentPatientNote('');
   };
 
   const handleConfirmTreatmentCharge = async () => {
@@ -485,8 +488,11 @@ const ClinicalView: React.FC<ClinicalViewProps> = ({
 
     setIsRecordingTreatment(true);
     try {
-      await onTreatmentSubmit(selectedTreatmentForCharge, chargeLines);
-      handleChargeModalClose();
+      await onTreatmentSubmit(selectedTreatmentForCharge, chargeLines, treatmentPatientNote.trim());
+      setSelectedTreatmentForCharge(null);
+      setTreatmentChargeInputs([]);
+      setOverallTreatmentDiscountInput('0');
+      setTreatmentPatientNote('');
     } catch {
       // App-level error handling already surfaced the failure.
     } finally {
@@ -885,7 +891,14 @@ const ClinicalView: React.FC<ClinicalViewProps> = ({
                 ) : (
                   treatmentHistory.map((rec) => (
                     <tr key={rec.id} className="transition-colors hover:bg-violet-50/50">
-                      <td className="px-5 py-4 text-gray-600 whitespace-nowrap">{rec.date}</td>
+                      <td className="min-w-[12rem] max-w-[20rem] px-5 py-4 align-top text-gray-600">
+                        <div className="whitespace-nowrap">{rec.date}</div>
+                        {rec.patientNote?.trim() && (
+                          <p className="mt-2 whitespace-pre-wrap break-words text-base font-medium leading-relaxed text-gray-700">
+                            <span className="font-black text-violet-700">Patient Note - </span>{rec.patientNote}
+                          </p>
+                        )}
+                      </td>
                       <td className="px-5 py-4 text-gray-800 font-semibold whitespace-nowrap">{formatDoctorName(rec.doctor_name)}</td>
                       <td className="px-5 py-4">
                         <span className="inline-block rounded bg-violet-50 px-2 py-1 text-sm leading-relaxed text-violet-800 ring-1 ring-violet-100">
@@ -1597,6 +1610,21 @@ const ClinicalView: React.FC<ClinicalViewProps> = ({
                          <span className="font-semibold text-amber-800">Charge before overall discount</span>
                          <span className="font-black text-amber-950">{formatCurrency(selectedTreatmentLineSubtotal, currency)}</span>
                        </div>
+                     </div>
+
+                     <div>
+                       <label htmlFor="treatment-patient-note" className="mb-1.5 block text-[10px] font-black uppercase tracking-widest text-gray-500">
+                         Patient Note (Optional)
+                       </label>
+                       <textarea
+                         id="treatment-patient-note"
+                         rows={3}
+                         maxLength={2000}
+                         value={treatmentPatientNote}
+                         onChange={(event) => setTreatmentPatientNote(event.target.value)}
+                         placeholder="Add a note about this treatment..."
+                         className="w-full resize-y rounded-xl border border-gray-200 p-3 text-sm font-medium outline-none transition-all focus:border-violet-400 focus:ring-2 focus:ring-violet-100"
+                       />
                      </div>
 
                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">

@@ -87,7 +87,7 @@ vi.mock('../utils/doctorCommissionLedger', async (importOriginal) => {
   };
 });
 
-import { api } from './api';
+import { api, recalculatePatientDoctorCommissions } from './api';
 import { calculateCommissionLedgerEntries } from '../utils/doctorCommissionLedger';
 
 const baseTreatment = (overrides: any) => ({
@@ -222,5 +222,21 @@ describe('MLS save commission ledger write-path', () => {
     expect(totals['payment-1']).toMatchObject({ materialTotal: 100, labTotal: 0, totalAmount: 100 });
     expect(totals['payment-2']).toMatchObject({ materialTotal: 0, labTotal: 250, totalAmount: 250 });
     expect(callsFor('audit_logs', 'eq')).toContainEqual(expect.objectContaining({ args: ['source_type', 'payment'] }));
+  });
+
+  it('reports what a patient recalculation changed for maintenance scripts', async () => {
+    supabaseMock.state.existingEntryRows = [{ ...matchingEntryRow, earnings: '40.00' }];
+
+    const summary = await recalculatePatientDoctorCommissions('pat-1');
+
+    expect(summary).toEqual({
+      patientId: 'pat-1',
+      treatmentsScanned: 2,
+      entriesUpserted: 1,
+      entriesDeleted: 0,
+      // t-2 stored 99 vs recalculated 0; t-1 already matches the recalculated total.
+      treatmentsUpdated: 1,
+      ledgerInstalled: true
+    });
   });
 });

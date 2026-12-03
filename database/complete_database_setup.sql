@@ -267,6 +267,7 @@ CREATE TABLE treatments (
   treatment_type_id UUID REFERENCES treatment_types(id) ON DELETE SET NULL,
   teeth INTEGER[],
   description TEXT,
+  patient_note TEXT CHECK (patient_note IS NULL OR char_length(patient_note) <= 2000),
   cost DECIMAL(12,2),
   standard_cost DECIMAL(12,2),
   discount_amount DECIMAL(12,2) DEFAULT 0,

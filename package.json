@@ -8,7 +8,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "commission:recalc": "tsx scripts/recalculateAllCommissions.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.90.1",

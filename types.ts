@@ -84,6 +84,7 @@ export interface ClinicalRecord {
   treatment_type_id?: string | null;
   teeth: number[];
   description: string;
+  patientNote?: string | null;
   cost: number;
   standardCost?: number | null;
   discountAmount?: number;
