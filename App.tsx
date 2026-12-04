@@ -4579,7 +4579,7 @@ const App: React.FC = () => {
                       })
                     });
                     onProgress({ percent: 45, label: 'Treatment history loaded' });
-                    const patientIds = Array.from(new Set(records.map(record => record.patient_id).filter(Boolean)));
+                    const patientIds = Array.from(new Set(allocationRecords.map(record => record.patient_id).filter(Boolean)));
                     const [payments, costItems, reportAppointments, medicineSales, reportExpenses] = await Promise.all([
                       api.finance.getMonthlyReportPayments({
                         locationId: queryLocationId,

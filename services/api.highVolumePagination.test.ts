@@ -8,6 +8,7 @@ const supabaseMock = vi.hoisted(() => {
       let from = 0;
       let to = 999;
       const inFilters: [string, unknown[]][] = [];
+      const dateFilters: [string, string, string][] = [];
       const query: any = {
         order: vi.fn(() => query),
         eq: vi.fn((column: string, value: unknown) => {
@@ -16,10 +17,12 @@ const supabaseMock = vi.hoisted(() => {
         }),
         gte: vi.fn((column: string, value: unknown) => {
           (state.filtersByTable[table] ||= []).push(['gte', column, value]);
+          dateFilters.push(['gte', column, String(value)]);
           return query;
         }),
         lte: vi.fn((column: string, value: unknown) => {
           (state.filtersByTable[table] ||= []).push(['lte', column, value]);
+          dateFilters.push(['lte', column, String(value)]);
           return query;
         }),
         lt: vi.fn((column: string, value: unknown) => {
@@ -42,6 +45,8 @@ const supabaseMock = vi.hoisted(() => {
           // Mirror PostgREST: an `.in()` filter only returns the matching rows.
           const matchingRows = (state.rowsByTable[table] || []).filter((row: any) => (
             inFilters.every(([column, values]) => values.includes(row[column]))
+            && dateFilters.every(([operator, column, value]) => row[column] != null
+              && (operator === 'gte' ? String(row[column]) >= value : String(row[column]) <= value))
           ));
           return Promise.resolve({
             data: matchingRows.slice(from, to + 1),
@@ -193,5 +198,27 @@ describe('high-volume Supabase fetches', () => {
     // shows the same "Doctor Earned" value as the Audit Log → Payments tab.
     expect(payments.find(payment => payment.id === 'payments-0000')?.doctorEarned).toBe(1000);
     expect(payments.find(payment => payment.id === 'payments-0001')?.doctorEarned).toBeUndefined();
+  });
+
+  it('loads older treatments for patients who only paid during the report period', async () => {
+    supabaseMock.rowsByTable.treatments = [
+      { id: 'current-treatment', patient_id: 'current-patient', location_id: 'location-1', date: '2026-11-28', cost: 100 },
+      { id: 'older-treatment', patient_id: 'older-patient', location_id: 'location-1', date: '2026-11-06', cost: 75 }
+    ];
+    supabaseMock.rowsByTable.payments = [
+      { id: 'older-debt-payment', patient_id: 'older-patient', location_id: 'location-1', payment_date: '2026-11-28' }
+    ];
+
+    const report = await api.treatments.getMonthlyReportRecords({
+      locationId: 'location-1', dateFrom: '2026-11-28', dateTo: '2026-12-04'
+    });
+
+    expect(report.records.map(record => record.id)).toEqual(['current-treatment']);
+    expect(report.allocationRecords.map(record => record.id)).toEqual(['current-treatment', 'older-treatment']);
+    expect(supabaseMock.filtersByTable.payments).toEqual(expect.arrayContaining([
+      ['gte', 'payment_date', '2026-11-28'],
+      ['lte', 'payment_date', '2026-12-04'],
+      ['eq', 'location_id', 'location-1']
+    ]));
   });
 });
