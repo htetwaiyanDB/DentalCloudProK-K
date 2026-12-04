@@ -98,6 +98,27 @@ describe('monthly report', () => {
     expect(report.payments).toHaveLength(1);
   });
 
+  it('counts a previous-debt receipt when its patient has no treatment in the period', () => {
+    const older = record({
+      id: 'older-treatment', patient_id: 'older-patient', patient_name: 'Older Patient',
+      date: '2026-06-10', description: 'Previous filling'
+    });
+    const report = buildMonthlyReport({
+      records: [record()],
+      allocationRecords: [record(), older],
+      payments: [payment({
+        id: 'older-payment', patientId: 'older-patient', date: '2026-07-15',
+        amount: 75, clearedAmount: 75, treatmentIds: ['older-treatment'], remainingBalance: 0
+      })],
+      costSummaries: {},
+      dateFrom: '2026-07-01',
+      dateTo: '2026-07-31'
+    });
+
+    expect(report.summary).toMatchObject({ payment: 0, balanceCollections: 75, collectedReceipts: 75 });
+    expect(report.payments).toHaveLength(1);
+  });
+
   it('keeps receipts dated outside the report period out of the collections and payment list', () => {
     const older = record({ id: 'treatment-0', date: '2026-06-10', description: 'Previous filling' });
     const report = buildMonthlyReport({

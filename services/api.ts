@@ -4220,7 +4220,28 @@ export const api = {
             .reduce((sum, entry) => sum + Number(entry.earnings || 0), 0)
         };
       });
-      const patientBatches = chunkMonthlyReportPatientIds(records.map(record => record.patient_id));
+      // A receipt can settle a treatment from before the report period even
+      // when that patient has no new treatment in the period. Load that
+      // patient's history so the payment is classified as a balance collection.
+      const paidPatientIds: string[] = [];
+      for (let offset = 0; ; offset += pageSize) {
+        let query = supabase.from('payments')
+          .select('patient_id')
+          .gte('payment_date', dateFrom)
+          .lte('payment_date', dateTo)
+          .order('id', { ascending: true })
+          .range(offset, offset + pageSize - 1);
+        if (locationId) query = query.eq('location_id', locationId);
+        const { data, error } = await query;
+        if (error) throw new Error(error.message || 'Monthly report payment patients could not be loaded.');
+        const page = data || [];
+        paidPatientIds.push(...page.map((payment: any) => payment.patient_id).filter(Boolean));
+        if (page.length < pageSize) break;
+      }
+      const patientBatches = chunkMonthlyReportPatientIds([
+        ...records.map(record => record.patient_id),
+        ...paidPatientIds
+      ]);
       const allocationRecords: MonthlyReportSourceRecord[] = [];
       onProgress?.(1, patientBatches.length + 2);
       // Run bounded requests sequentially to avoid a burst of long PostgREST URLs at the proxy.

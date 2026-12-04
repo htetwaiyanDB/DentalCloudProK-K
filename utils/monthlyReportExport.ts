@@ -7,7 +7,6 @@ import { groupMonthlyReportDetailRows, monthlyReportFilename, type MonthlyReport
 
 const percentage = (value: number): string => `${(value * 100).toFixed(1)}%`;
 const generatedLabel = (date: Date): string => date.toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' });
-const paymentMethodLabel = (method?: string): string => (method ? method.replace(/_/g, ' ') : 'Not recorded');
 // The Payments table shows the same date/time the Audit Log → Payments tab shows
 // for the receipt, so a report row can be found on that page without guessing.
 const paymentLogDateTime = (payment: MonthlyReportPayment): string =>
@@ -149,7 +148,7 @@ export const exportMonthlyReportToPDF = (report: MonthlyReport, metadata: Monthl
   doc.text('Performance Analysis', 14, 20);
   doc.setFontSize(8);
   doc.setTextColor(100, 116, 139);
-  doc.text('Ranked by treatment production. Top 15 categories are shown in each section.', 14, 28);
+  doc.text('Ranked by treatment production. Top 15 categories are shown in each section. MLS uses expense dates; doctor earnings use payment dates.', 14, 28);
   addPdfGroupTable(doc, 'Treatment Performance', report.byTreatment, 39, metadata);
   const firstEnd = Number((doc as any).lastAutoTable?.finalY || 85);
   addPdfGroupTable(doc, 'Clinician Performance', report.byDoctor, firstEnd + 10, metadata);
@@ -163,14 +162,9 @@ export const exportMonthlyReportToPDF = (report: MonthlyReport, metadata: Monthl
       paymentLogDateTime(payment),
       payment.receiptNumber || 'Not recorded',
       payment.patient_name?.trim() || 'Unknown patient',
-      payment.patient_type?.trim() || 'Not assigned',
-      payment.type,
-      paymentMethodLabel(payment.paymentMethod),
-      formatCurrency(payment.amount, metadata.currency),
       payment.balanceBefore === null || payment.balanceBefore === undefined ? '-' : formatCurrency(payment.balanceBefore, metadata.currency),
+      formatCurrency(payment.amount, metadata.currency),
       formatCurrency(payment.remainingBalance, metadata.currency),
-      String((payment.treatmentIds || []).length),
-      formatCurrency(payment.doctorEarned ?? 0, metadata.currency),
       payment.voidedAt ? 'Voided' : 'Active',
       payment.createdByUserName?.trim() || 'Not recorded'
     ]);
@@ -183,7 +177,7 @@ export const exportMonthlyReportToPDF = (report: MonthlyReport, metadata: Monthl
     doc.text('Payments Received', 14, 20);
     doc.setFontSize(8);
     doc.setTextColor(100, 116, 139);
-    drawingDoc.text('Same receipts, recorded date/time and doctor commission as the Audit Log → Payments tab. Voided payments are listed but excluded from the total.', 14, 27, { maxWidth: width - 28 });
+    drawingDoc.text('Receipts and recorded date/time match the Audit Log → Payments tab. Voided payments are listed but excluded from the total.', 14, 27, { maxWidth: width - 28 });
     doc.setFontSize(9);
     doc.setTextColor(15, 23, 42);
     doc.text(`Collected Treatment Payment (this period): ${formatCurrency(report.summary.payment, metadata.currency)}`, 14, 35);
@@ -191,21 +185,20 @@ export const exportMonthlyReportToPDF = (report: MonthlyReport, metadata: Monthl
     doc.text(`Total Collected Receipts: ${formatCurrency(report.summary.collectedReceipts, metadata.currency)}`, 14, 47);
     autoTable(doc, {
       startY: 53,
-      head: [['Date / Time', 'Receipt No.', 'Patient', 'Patient Type', 'Payment Type', 'Method', 'Amount', 'Balance Before', 'Remaining Balance', 'Treatments', 'Doctor Earned', 'Status', 'Recorded By']],
+      head: [['Date / Time', 'Receipt No.', 'Patient', 'Balance Before', 'Collection Amount', 'Remaining Balance', 'Status', 'Recorded By']],
       body: paymentRows,
-      foot: [['TOTAL (active payments)', '', '', '', '', '', formatCurrency(activePaymentTotal, metadata.currency), '', '', '', '', '', '']],
+      foot: [['TOTAL (active payments)', '', '', '', formatCurrency(activePaymentTotal, metadata.currency), '', '', '']],
       theme: 'striped',
       headStyles: { fillColor: [30, 41, 59], textColor: 255, fontSize: 7, fontStyle: 'bold' },
       bodyStyles: { fontSize: 7, textColor: [51, 65, 85] },
       footStyles: { fillColor: [226, 232, 240], textColor: [15, 23, 42], fontSize: 7, fontStyle: 'bold' },
       alternateRowStyles: { fillColor: [248, 250, 252] },
       columnStyles: {
-        0: { cellWidth: 26 }, 1: { cellWidth: 24 }, 2: { cellWidth: 36 }, 3: { cellWidth: 24 },
-        4: { cellWidth: 22 }, 5: { cellWidth: 24 }, 6: { halign: 'right' }, 7: { halign: 'right' },
-        8: { halign: 'right' }, 9: { halign: 'center' }, 10: { halign: 'right' }
+        0: { cellWidth: 28 }, 1: { cellWidth: 26 }, 2: { cellWidth: 36 },
+        3: { halign: 'right' }, 4: { halign: 'right' }, 5: { halign: 'right' }
       },
       didParseCell: hook => {
-        if (hook.section === 'body' && hook.column.index === 11 && paymentRows[hook.row.index]?.[11] === 'Voided') {
+        if (hook.section === 'body' && hook.column.index === 6 && paymentRows[hook.row.index]?.[6] === 'Voided') {
           hook.cell.styles.textColor = [190, 24, 93];
           hook.cell.styles.fontStyle = 'bold';
         }
@@ -254,6 +247,9 @@ export const exportMonthlyReportToPDF = (report: MonthlyReport, metadata: Monthl
 };
 
 const currencyFormat = (currency: MonthlyReportMetadata['currency']) => currency === 'MMK' ? '#,##0" Ks"' : '$#,##0.00';
+const costCurrencyFormat = (currency: MonthlyReportMetadata['currency']) => currency === 'MMK'
+  ? '"-"#,##0" Ks";"+"#,##0" Ks";0" Ks"'
+  : '"-"$#,##0.00;"+"$#,##0.00;$0.00';
 
 const EXCEL_COLORS = {
   navy: '0F172A',
@@ -404,6 +400,9 @@ export const buildMonthlyReportExcelWorkbook = async (report: MonthlyReport, met
   const currency = currencyFormat(metadata.currency);
   const directCostTotal = report.summary.mlsTotal + report.summary.doctorCost;
   const contributionTotal = report.summary.totalRevenue - directCostTotal;
+  const cashRevenue = report.summary.collectedReceipts;
+  const cashNetProfit = Math.round((cashRevenue - report.summary.totalCost) * 100) / 100;
+  const cashNetMargin = cashRevenue > 0 ? cashNetProfit / cashRevenue : 0;
   workbook.Props = {
     Title: 'Monthly Clinic & Profitability Report',
     Subject: `${metadata.locationName} | ${metadata.dateFrom} to ${metadata.dateTo}`,
@@ -417,35 +416,39 @@ export const buildMonthlyReportExcelWorkbook = async (report: MonthlyReport, met
     [`Generated ${generatedLabel(generatedAt)}`, '', '', '', '', '', '', ''],
     ['', '', '', '', '', '', '', ''],
     ['REPORT VOLUME & COLLECTIONS', '', '', 'REVENUE & COLLECTIONS', '', '', 'COSTS & PROFITABILITY', ''],
-    ['Treatments Performed', report.summary.treatmentCount, '', 'Treatment Production', report.summary.production, '', 'Material Cost', report.summary.materialCost],
-    ['Distinct Patients', report.summary.patientCount, '', 'Standard Production', report.summary.standardProduction, '', 'Lab Cost', report.summary.labCost],
-    ['Balance Collections (Prev. Debt)', report.summary.balanceCollections, '', 'Treatment Discount', report.summary.discount, '', 'Special Doctor Cost', report.summary.specialDoctorCost],
-    ['Total Collected Receipts', report.summary.collectedReceipts, '', 'Service Charges', report.summary.serviceCharges, '', 'MLS Total', report.summary.mlsTotal],
-    ['', '', '', 'Medicine Sales', report.summary.medicineSales, '', 'Doctor Cost', report.summary.doctorCost],
-    ['', '', '', 'Total Revenue', report.summary.totalRevenue, '', 'Operating Expenses', report.summary.operatingExpenses],
-    ['', '', '', 'Collected Treatment Payment', report.summary.payment, '', 'Total Cost', report.summary.totalCost],
-    ['', '', '', 'Outstanding Patient Balance (Current)', report.summary.balance, '', 'Net Profit', report.summary.netProfit],
-    ['', '', '', 'Collection Rate', report.summary.collectionRate, '', 'Net Margin', report.summary.netMargin],
+    ['Treatments Performed', report.summary.treatmentCount, '', 'Treatment Production', report.summary.production, '', 'MLS Total', report.summary.mlsTotal],
+    ['Distinct Patients', report.summary.patientCount, '', 'Treatment Discount', report.summary.discount, '', 'Doctor Cost', report.summary.doctorCost],
+    ['Balance Collections (Prev. Debt)', report.summary.balanceCollections, '', 'Service Charges', report.summary.serviceCharges, '', 'Operating Expenses', report.summary.operatingExpenses],
+    ['Total Collected Receipts', report.summary.collectedReceipts, '', 'Medicine Sales', report.summary.medicineSales, '', 'Total Cost', report.summary.totalCost],
+    ['', '', '', 'Collected Treatment Payment (Current)', report.summary.payment, '', 'Net Profit', cashNetProfit],
+    ['', '', '', 'Previous Debt Collections', report.summary.balanceCollections, '', 'Net Margin', cashNetMargin],
+    ['', '', '', 'Total Revenue (Payments Total)', cashRevenue, '', '', ''],
+    ['', '', '', 'Outstanding Patient Balance (Current)', report.summary.balance, '', '', ''],
+    ['', '', '', 'Collection Rate', report.summary.collectionRate, '', '', ''],
     ['', '', '', '', '', '', '', ''],
     ['REPORT DEFINITION', '', '', '', '', '', '', ''],
-    ['Net Profit = Treatment Production + Service Charges + Medicine Sales - MLS Total - Doctor Cost - Operating Expenses. Outstanding Patient Balance is the current database balance for each distinct report patient and is counted once per patient. MLS-generated expenses are excluded from Operating Expenses to prevent double counting. Balance Collections (Prev. Debt) are receipts from this period applied to treatments dated before the report period, so they are listed here and in the Payments sheet but are not part of this period\'s treatment production. Total Collected Receipts equals all active receipts in the report period (the Payments sheet total).', '', '', '', '', '', '', '']
+    ['Executive Summary Total Revenue equals the Payments sheet active-payment total. Collected Treatment Payment and Previous Debt Collections show treatment receipts by treatment period. Service Charges and Medicine Sales are recorded sales and may differ from cash received. Treatment Production is billed value and can include unpaid amounts. Net Profit = Total Revenue - MLS Total - Doctor Cost - Operating Expenses. Other sheets remain production-based.', '', '', '', '', '', '', '']
   ];
   const summarySheet: any = XLSX.utils.aoa_to_sheet(summaryRows);
-  summarySheet['!cols'] = [30, 16, 4, 24, 18, 4, 24, 18].map(wch => ({ wch }));
-  summarySheet['!rows'] = [{ hpt: 30 }, { hpt: 20 }, { hpt: 18 }, { hpt: 8 }, { hpt: 24 }];
+  summarySheet['!cols'] = [30, 16, 4, 38, 18, 4, 24, 18].map(wch => ({ wch }));
+  summarySheet['!rows'] = [{ hpt: 30 }, { hpt: 20 }, { hpt: 18 }, { hpt: 8 }, { hpt: 24 },
+    ...Array.from({ length: 11 }, () => ({})), { hpt: 60 }];
   summarySheet['!merges'] = [
     XLSX.utils.decode_range('A1:H1'), XLSX.utils.decode_range('A2:H2'), XLSX.utils.decode_range('A3:H3'),
     XLSX.utils.decode_range('A5:B5'), XLSX.utils.decode_range('D5:E5'), XLSX.utils.decode_range('G5:H5'),
     XLSX.utils.decode_range('A16:H16'), XLSX.utils.decode_range('A17:H17')
   ];
   summarySheet['!freeze'] = { xSplit: 0, ySplit: 4, topLeftCell: 'A5', activePane: 'bottomLeft', state: 'frozen' };
-  ['E6', 'E7', 'E8', 'E9', 'E10', 'E11', 'E12', 'E13', 'H6', 'H7', 'H8', 'H9', 'H10', 'H11', 'H12', 'H13'].forEach(address => {
+  ['E6', 'E7', 'E8', 'E9', 'E10', 'E11', 'E12', 'E13', 'H6', 'H7', 'H8', 'H9', 'H10'].forEach(address => {
     if (summarySheet[address]?.t === 'n') summarySheet[address].z = currency;
   });
+  for (let row = 6; row <= 9; row += 1) {
+    summarySheet[`H${row}`].z = costCurrencyFormat(metadata.currency);
+  }
   ['B8', 'B9'].forEach(address => {
     if (summarySheet[address]?.t === 'n') summarySheet[address].z = currency;
   });
-  ['E14', 'H14'].forEach(address => {
+  ['E14', 'H11'].forEach(address => {
     if (summarySheet[address]?.t === 'n') summarySheet[address].z = '0.0%';
   });
   styleReportBanner(XLSX, summarySheet, 'H');
@@ -460,16 +463,29 @@ export const buildMonthlyReportExcelWorkbook = async (report: MonthlyReport, met
     alignment: { vertical: 'center', horizontal: 'left' },
     border: excelBorder('medium', EXCEL_COLORS.indigo)
   }));
-  ['A6:B14', 'D6:E14', 'G6:H14'].forEach(range => applyRangeStyle(XLSX, summarySheet, range, {
+  ['A6:B9', 'D6:E14', 'G6:H11'].forEach(range => applyRangeStyle(XLSX, summarySheet, range, {
     fill: fill(EXCEL_COLORS.white),
     font: { name: 'Calibri', sz: 10, color: { rgb: EXCEL_COLORS.slate } },
     alignment: { vertical: 'center', horizontal: 'left' },
     border: excelBorder()
   }));
-  ['B6', 'B7', 'B8', 'B9', 'E6', 'E7', 'E8', 'E9', 'E10', 'E11', 'E12', 'E13', 'E14', 'H6', 'H7', 'H8', 'H9', 'H10', 'H11', 'H12', 'H13', 'H14'].forEach(address => {
+  ['B6', 'B7', 'B8', 'B9', 'E6', 'E7', 'E8', 'E9', 'E10', 'E11', 'E12', 'E13', 'E14', 'H6', 'H7', 'H8', 'H9', 'H10', 'H11'].forEach(address => {
     applyCellStyle(summarySheet, address, { alignment: { vertical: 'center', horizontal: 'right' } });
   });
-  styleProfitCell(summarySheet, 'H13', report.summary.netProfit, true);
+  applyRangeStyle(XLSX, summarySheet, 'D12:E12', {
+    fill: fill(EXCEL_COLORS.total),
+    font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: EXCEL_COLORS.navy } },
+    border: excelBorder('medium', EXCEL_COLORS.slate)
+  });
+  for (let row = 6; row <= 11; row += 1) {
+    const displayedValue = Number(summarySheet[`H${row}`]?.v || 0) * (row <= 9 ? -1 : 1);
+    const color = displayedValue < 0 ? EXCEL_COLORS.loss : displayedValue > 0 ? EXCEL_COLORS.profit : EXCEL_COLORS.slate;
+    const background = displayedValue < 0 ? EXCEL_COLORS.lossSoft : displayedValue > 0 ? EXCEL_COLORS.profitSoft : EXCEL_COLORS.white;
+    applyCellStyle(summarySheet, `H${row}`, {
+      fill: fill(background),
+      font: { name: 'Calibri', sz: 10, bold: row === 10, color: { rgb: color } }
+    });
+  }
   applyRangeStyle(XLSX, summarySheet, 'A16:H16', {
     fill: fill(EXCEL_COLORS.total),
     font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: EXCEL_COLORS.navy } },
@@ -598,15 +614,10 @@ export const buildMonthlyReportExcelWorkbook = async (report: MonthlyReport, met
       paymentLogDateTime(payment),
       payment.receiptNumber || 'Not recorded',
       payment.patient_name?.trim() || 'Unknown patient',
-      payment.patient_type?.trim() || 'Not assigned',
-      payment.type,
-      paymentMethodLabel(payment.paymentMethod),
-      payment.amount,
       payment.balanceBefore ?? '',
+      payment.amount,
       payment.remainingBalance,
-      (payment.treatmentIds || []).length,
       formatDoctorName(payment._doctorName, 'Not recorded'),
-      payment.doctorEarned ?? 0,
       payment.voidedAt ? 'Voided' : 'Active',
       payment.createdByUserName?.trim() || 'Not recorded'
     ]);
@@ -614,18 +625,18 @@ export const buildMonthlyReportExcelWorkbook = async (report: MonthlyReport, met
       .filter(payment => !payment.voidedAt)
       .reduce((total, payment) => total + (Number.isFinite(payment.amount) ? payment.amount : 0), 0);
     const paymentSheet: any = XLSX.utils.aoa_to_sheet([
-      ['PAYMENTS RECEIVED', '', '', '', '', '', '', '', '', '', '', '', '', ''],
-      [`${reportSubtitle(metadata)} | Same receipts, recorded date/time and doctor commission as the Audit Log → Payments tab | Voided payments are listed but excluded from the total`, '', '', '', '', '', '', '', '', '', '', '', '', ''],
-      ['', '', '', '', '', '', '', '', '', '', '', '', '', ''],
-      ['Date / Time', 'Receipt No.', 'Patient', 'Patient Type', 'Payment Type', 'Method', 'Amount', 'Balance Before', 'Remaining Balance', 'Treatments', 'Doctor', 'Doctor Earned', 'Status', 'Recorded By'],
+      ['PAYMENTS RECEIVED'],
+      [`${reportSubtitle(metadata)} | Receipts and recorded date/time match the Audit Log → Payments tab | Voided payments are listed but excluded from the total`],
+      [],
+      ['Date / Time', 'Receipt No.', 'Patient', 'Balance Before', 'Collection Amount', 'Remaining Balance', 'Doctor', 'Status', 'Recorded By'],
       ...paymentRows,
-      ['TOTAL (active payments)', '', '', '', '', '', activePaymentTotal, '', '', '', '', '', '', '']
+      ['TOTAL (active payments)', '', '', '', activePaymentTotal]
     ]);
-    paymentSheet['!merges'] = [XLSX.utils.decode_range('A1:N1'), XLSX.utils.decode_range('A2:N2')];
-    configureTableSheet(paymentSheet, 4, paymentRows.length, 'N', [22, 20, 25, 16, 14, 17, 16, 16, 18, 12, 28, 15, 12, 22]);
-    setNumberFormat(XLSX, paymentSheet, 5, 5 + paymentRows.length, [6, 7, 8, 11], currency);
-    styleReportBanner(XLSX, paymentSheet, 'N');
-    styleTable(XLSX, paymentSheet, 4, paymentRows.length, 5 + paymentRows.length, 'N', [6, 7, 8, 9, 11], [4, 5, 12]);
+    paymentSheet['!merges'] = [XLSX.utils.decode_range('A1:I1'), XLSX.utils.decode_range('A2:I2')];
+    configureTableSheet(paymentSheet, 4, paymentRows.length, 'I', [22, 20, 25, 18, 20, 20, 28, 12, 22]);
+    setNumberFormat(XLSX, paymentSheet, 5, 5 + paymentRows.length, [3, 4, 5], currency);
+    styleReportBanner(XLSX, paymentSheet, 'I');
+    styleTable(XLSX, paymentSheet, 4, paymentRows.length, 5 + paymentRows.length, 'I', [3, 4, 5], [7]);
     XLSX.utils.book_append_sheet(workbook, paymentSheet, 'Payments');
   }
 
@@ -653,7 +664,9 @@ export const buildMonthlyReportExcelWorkbook = async (report: MonthlyReport, met
     ]);
     const rows: Array<Array<string | number>> = [
       [title, ...Array(13).fill('')],
-      [reportSubtitle(metadata), ...Array(13).fill('')],
+      [name === 'By Clinician'
+        ? `${reportSubtitle(metadata)} | MLS uses expense dates; doctor earnings use payment dates. Late MLS costs may belong to earlier payments.`
+        : reportSubtitle(metadata), ...Array(13).fill('')],
       ['', ...Array(13).fill('')],
       [categoryHeader, 'Treatments', 'Distinct Patients', 'Discount', 'Treatment Production', 'Collected Payment', 'Service Charges', 'Medicine Sales', 'Total Revenue', 'MLS Total', 'Doctor Earnings (RF)', 'Direct Cost', 'Contribution', 'Contribution Margin'],
       ...groupData,

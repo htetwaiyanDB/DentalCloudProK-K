@@ -191,10 +191,28 @@ describe('monthly report Excel workbook', () => {
     expect(summary.A5.v).toBe('REPORT VOLUME & COLLECTIONS');
     expect(summary.D5.v).toBe('REVENUE & COLLECTIONS');
     expect(summary.G5.v).toBe('COSTS & PROFITABILITY');
+    expect(Array.from({ length: 9 }, (_, index) => summary[`D${index + 6}`]?.v)).toEqual([
+      'Treatment Production', 'Treatment Discount', 'Service Charges', 'Medicine Sales',
+      'Collected Treatment Payment (Current)', 'Previous Debt Collections', 'Total Revenue (Payments Total)',
+      'Outstanding Patient Balance (Current)', 'Collection Rate'
+    ]);
+    expect(Array.from({ length: 6 }, (_, index) => summary[`G${index + 6}`]?.v)).toEqual([
+      'MLS Total', 'Doctor Cost', 'Operating Expenses', 'Total Cost', 'Net Profit', 'Net Margin'
+    ]);
     expect(summary.E6.z).toBe('#,##0" Ks"');
     expect(summary.E9.z).toBe('#,##0" Ks"');
-    expect(summary.H13.z).toBe('#,##0" Ks"');
-    expect(summary.H14.z).toBe('0.0%');
+    expect(summary.E10.v).toBe(report.summary.payment);
+    expect(summary.E11.v).toBe(report.summary.balanceCollections);
+    expect(summary.E12.v).toBe(report.summary.collectedReceipts);
+    expect(summary.H10.v).toBe(report.summary.collectedReceipts - report.summary.totalCost);
+    expect(summary.H11.v).toBe((report.summary.collectedReceipts - report.summary.totalCost) / report.summary.collectedReceipts);
+    expect(summary.A17.v).toContain('Total Revenue equals the Payments sheet active-payment total');
+    expect(summary['!rows'][16].hpt).toBe(60);
+    for (let row = 6; row <= 9; row += 1) {
+      expect(summary[`H${row}`].z).toBe('"-"#,##0" Ks";"+"#,##0" Ks";0" Ks"');
+    }
+    expect(summary.H10.z).toBe('#,##0" Ks"');
+    expect(summary.H11.z).toBe('0.0%');
     expect(summary.A1.s).toMatchObject({
       fill: { patternType: 'solid', fgColor: { rgb: '0F172A' } },
       font: { bold: true, color: { rgb: 'FFFFFF' } }
@@ -203,10 +221,26 @@ describe('monthly report Excel workbook', () => {
       fill: { patternType: 'solid', fgColor: { rgb: '4F46E5' } },
       border: { bottom: { style: 'medium' } }
     });
-    expect(summary.H13.s).toMatchObject({
-      fill: { patternType: 'solid', fgColor: { rgb: 'DCFCE7' } },
-      font: { color: { rgb: '166534' } }
+    expect(summary.D12.s).toMatchObject({
+      fill: { patternType: 'solid', fgColor: { rgb: 'E2E8F0' } },
+      font: { bold: true }
     });
+    for (const row of [6, 7, 9]) {
+      expect(summary[`H${row}`].s).toMatchObject({
+        fill: { patternType: 'solid', fgColor: { rgb: 'FEE2E2' } },
+        font: { color: { rgb: 'B91C1C' } }
+      });
+    }
+    expect(summary.H8.s).toMatchObject({
+      fill: { patternType: 'solid', fgColor: { rgb: 'FFFFFF' } },
+      font: { color: { rgb: '334155' } }
+    });
+    for (const row of [10, 11]) {
+      expect(summary[`H${row}`].s).toMatchObject({
+        fill: { patternType: 'solid', fgColor: { rgb: 'DCFCE7' } },
+        font: { color: { rgb: '166534' } }
+      });
+    }
     expect(summary['!merges']).toHaveLength(8);
     expect(summary['!freeze']).toMatchObject({ ySplit: 4, topLeftCell: 'A5' });
 
@@ -241,6 +275,7 @@ describe('monthly report Excel workbook', () => {
 
     const clinician = workbook.Sheets['By Clinician'];
     expect(clinician.A1.v).toBe('CLINICIAN PERFORMANCE');
+    expect(clinician.A2.v).toContain('MLS uses expense dates; doctor earnings use payment dates');
     expect(clinician.A4.v).toBe('Clinician');
     expect(clinician.E4.v).toBe('Treatment Production');
     expect(clinician.J4.v).toBe('MLS Total');
@@ -251,11 +286,69 @@ describe('monthly report Excel workbook', () => {
     expect(clinician.A6.v).toBe('REPORT TOTAL');
   });
 
+  it('uses collected receipts for Executive Summary profit when earlier debt is paid in the period', async () => {
+    const cashReport: MonthlyReport = {
+      ...report,
+      summary: {
+        ...report.summary,
+        production: 260000,
+        payment: 260000,
+        balanceCollections: 360000,
+        collectedReceipts: 659000,
+        serviceCharges: 4000,
+        medicineSales: 35000,
+        totalRevenue: 299000,
+        doctorCost: 620000,
+        operatingExpenses: 10000,
+        totalCost: 630000,
+        netProfit: -331000
+      }
+    };
+    const workbook = await buildMonthlyReportExcelWorkbook(cashReport, metadata);
+    const summary = workbook.Sheets['Executive Summary'];
+
+    expect(summary.E6.v).toBe(260000);
+    expect(summary.E8.v).toBe(4000);
+    expect(summary.E9.v).toBe(35000);
+    expect(summary.E10.v).toBe(260000);
+    expect(summary.E11.v).toBe(360000);
+    expect(summary.E12.v).toBe(659000);
+    expect(summary.E8.v + summary.E9.v + summary.E10.v + summary.E11.v).toBe(summary.E12.v);
+    expect(summary.H10.v).toBe(29000);
+    expect(summary.H11.v).toBeCloseTo(29000 / 659000);
+    expect(workbook.Sheets['By Clinician'].I5.v).toBe(report.byDoctor[0].totalRevenue);
+  });
+
+  it('shows previous debt separately from current treatment collections', async () => {
+    const example: MonthlyReport = {
+      ...report,
+      summary: {
+        ...report.summary,
+        production: 100000,
+        payment: 100000,
+        serviceCharges: 10000,
+        medicineSales: 20000,
+        balanceCollections: 100000,
+        collectedReceipts: 230000,
+        totalRevenue: 130000
+      }
+    };
+    const summary = (await buildMonthlyReportExcelWorkbook(example, metadata)).Sheets['Executive Summary'];
+
+    expect(summary.E6.v).toBe(100000);
+    expect(summary.E8.v + summary.E9.v + summary.E10.v + summary.E11.v).toBe(230000);
+    expect(summary.D10.v).toBe('Collected Treatment Payment (Current)');
+    expect(summary.D11.v).toBe('Previous Debt Collections');
+    expect(summary.E11.v).toBe(100000);
+    expect(summary.E12.v).toBe(230000);
+  });
+
   it('preserves report labels and numeric formats in the written XLSX file', async () => {
     const workbook = await buildMonthlyReportExcelWorkbook(report, metadata);
     const file = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx', compression: true, cellStyles: true });
     const reopened = XLSX.read(file, { type: 'buffer', cellNF: true, cellStyles: true });
     const detail = reopened.Sheets['Treatment Detail'];
+    const summary = reopened.Sheets['Executive Summary'];
 
     expect(detail.B5.v).toBe('Aye Aye');
     expect(detail.F5.v).toBe('Bahan');
@@ -265,6 +358,13 @@ describe('monthly report Excel workbook', () => {
     expect(detail.Y5.z).toBe('0.0%');
     expect(detail.A4.s?.fgColor?.rgb).toBe('4F46E5');
     expect(detail.X5.s?.fgColor?.rgb).toBe('DCFCE7');
+    expect(summary.H6.s?.fgColor?.rgb).toBe('FEE2E2');
+    expect(summary.H10.s?.fgColor?.rgb).toBe('DCFCE7');
+    expect(summary.H6.v).toBe(report.summary.mlsTotal);
+    expect(XLSX.SSF.format(summary.H6.z, summary.H6.v)).toBe('-15,000 Ks');
+    expect(XLSX.SSF.format(summary.H9.z, summary.H9.v)).toBe('-35,000 Ks');
+    expect(summary.E12.v).toBe(report.summary.collectedReceipts);
+    expect(summary.H10.v).toBe(report.summary.collectedReceipts - report.summary.totalCost);
     expect(detail.A6.v).toBe('REPORT TOTAL');
     expect(reopened.Props?.Title).toBe('Monthly Clinic & Profitability Report');
 
@@ -274,6 +374,7 @@ describe('monthly report Excel workbook', () => {
     expect(openXml).toContain('style="medium"');
     expect(openXml).toContain('4F46E5');
     expect(openXml).toContain('CBD5E1');
+    expect(openXml).toContain('B91C1C');
   });
 
   it('exports service, medicine, discount, MLS, and operating expense sections', async () => {
@@ -304,10 +405,10 @@ describe('monthly report Excel workbook', () => {
     };
     const workbook = await buildMonthlyReportExcelWorkbook(expandedReport, metadata);
 
-    expect(workbook.Sheets['Executive Summary'].D9.v).toBe('Service Charges');
-    expect(workbook.Sheets['Executive Summary'].D10.v).toBe('Medicine Sales');
-    expect(workbook.Sheets['Executive Summary'].G9.v).toBe('MLS Total');
-    expect(workbook.Sheets['Executive Summary'].G11.v).toBe('Operating Expenses');
+    expect(workbook.Sheets['Executive Summary'].D8.v).toBe('Service Charges');
+    expect(workbook.Sheets['Executive Summary'].D9.v).toBe('Medicine Sales');
+    expect(workbook.Sheets['Executive Summary'].G6.v).toBe('MLS Total');
+    expect(workbook.Sheets['Executive Summary'].G8.v).toBe('Operating Expenses');
     // Reconciliation lines: previous-debt collections and the all-receipts total.
     expect(workbook.Sheets['Executive Summary'].A5.v).toBe('REPORT VOLUME & COLLECTIONS');
     expect(workbook.Sheets['Executive Summary'].A8.v).toBe('Balance Collections (Prev. Debt)');
@@ -350,7 +451,7 @@ describe('monthly report Excel workbook', () => {
     const lossReport: MonthlyReport = {
       ...report,
       rows: [{ ...report.rows[0], netProfit: -5000, netMargin: -0.05 }],
-      summary: { ...report.summary, netProfit: -5000, netMargin: -0.05 },
+      summary: { ...report.summary, collectedReceipts: 30000, netProfit: -5000, netMargin: -0.05 },
       byTreatment: [{ ...report.byTreatment[0], netProfit: -5000, netMargin: -0.05 }],
       byDoctor: [{ ...report.byDoctor[0], netProfit: -5000, netMargin: -0.05 }],
       byPatientType: [{ ...report.byPatientType[0], netProfit: -5000, netMargin: -0.05 }]
@@ -363,7 +464,14 @@ describe('monthly report Excel workbook', () => {
       fill: { patternType: 'solid', fgColor: { rgb: 'FEE2E2' } },
       font: { color: { rgb: 'B91C1C' } }
     });
-    expect(workbook.Sheets['Executive Summary'].H13.s?.fill?.fgColor?.rgb).toBe('FEE2E2');
+    const summary = workbook.Sheets['Executive Summary'];
+    expect(summary.H10.v).toBe(-5000);
+    for (const row of [10, 11]) {
+      expect(summary[`H${row}`].s).toMatchObject({
+        fill: { patternType: 'solid', fgColor: { rgb: 'FEE2E2' } },
+        font: { color: { rgb: 'B91C1C' } }
+      });
+    }
   });
 
   it('exports same-patient same-day treatments as one detail row without changing treatment analysis', async () => {
@@ -436,55 +544,48 @@ describe('monthly report Excel workbook', () => {
     ]);
     const sheet = workbook.Sheets['Payments'];
 
-    expect(sheet.A4.v).toBe('Date / Time');
-    expect(sheet.G4.v).toBe('Amount');
-    expect(sheet.K4.v).toBe('Doctor');
-    expect(sheet.L4.v).toBe('Doctor Earned');
-    expect(sheet.M4.v).toBe('Status');
+    expect(Array.from({ length: 9 }, (_, index) => sheet[`${String.fromCharCode(65 + index)}4`]?.v)).toEqual([
+      'Date / Time', 'Receipt No.', 'Patient', 'Balance Before', 'Collection Amount',
+      'Remaining Balance', 'Doctor', 'Status', 'Recorded By'
+    ]);
     expect(sheet.A5.v).toBe('2026-07-10');
     // The date column shows the recorded date/time exactly as the Audit Log
     // payments tab renders it for the same receipt.
     expect(sheet.A6.v).toBe(formatAuditCreatedAt('2026-07-12T03:15:00Z'));
     expect(sheet.C5.v).toBe('Aye Aye');
-    expect(sheet.F5.v).toBe('CASH');
-    expect(sheet.G5.v).toBe(60000);
-    // The doctor column names the clinician who earned the commission, so the
-    // admin can see which doctor was paid by each receipt.
-    expect(sheet.K5.v).toBe(formatDoctorName('Doctor One'));
-    expect(sheet.K6.v).toBe(formatDoctorName('Doctor Two'));
-    expect(sheet.K8.v).toBe('Not recorded');
-    // Doctor commission follows the receipt so the sheet matches the payment log.
-    expect(sheet.L5.v).toBe(6000);
-    expect(sheet.L6.v).toBe(3000);
-    expect(sheet.M5.v).toBe('Active');
-    expect(sheet.M6.v).toBe('Active');
-    expect(sheet.M7.v).toBe('Voided');
+    expect(sheet.E5.v).toBe(60000);
+    expect(sheet.G5.v).toBe(formatDoctorName('Doctor One'));
+    expect(sheet.G6.v).toBe(formatDoctorName('Doctor Two'));
+    expect(sheet.G8.v).toBe('Not recorded');
+    expect(sheet.H5.v).toBe('Active');
+    expect(sheet.H6.v).toBe('Active');
+    expect(sheet.H7.v).toBe('Voided');
     // Balance-only collection is listed with its balance snapshot even though
     // it is not tied to any treatment in this report.
     expect(sheet.A8.v).toBe('2026-07-15');
     expect(sheet.C8.v).toBe('Daw Mya');
-    expect(sheet.G8.v).toBe(25000);
-    expect(sheet.H8.v).toBe(25000);
-    expect(sheet.I8.v).toBe(0);
-    expect(sheet.J8.v).toBe(0);
-    expect(sheet.M8.v).toBe('Active');
+    expect(sheet.D8.v).toBe(25000);
+    expect(sheet.E8.v).toBe(25000);
+    expect(sheet.F8.v).toBe(0);
+    expect(sheet.H8.v).toBe('Active');
     expect(sheet.A9.v).toBe('TOTAL (active payments)');
-    expect(sheet.G9.v).toBe(115000);
+    expect(sheet.E9.v).toBe(115000);
 
     // The PDF professional report also lists every payment and shows the same
     // reconciliation totals as the Excel summary.
     vi.mocked(autoTable).mockClear();
     exportMonthlyReportToPDF(reportWithPayments, metadata);
-    const paymentTable = vi.mocked(autoTable).mock.calls.find(call => call[1].head?.[0]?.[0] === 'Date / Time');
+    const paymentTable = vi.mocked(autoTable).mock.calls.find(call => call[1].head?.[0]?.[4] === 'Collection Amount');
     expect(paymentTable).toBeTruthy();
-    expect(paymentTable?.[1].head?.[0]).toContain('Receipt No.');
-    expect(paymentTable?.[1].head?.[0]).toContain('Remaining Balance');
+    expect(paymentTable?.[1].head?.[0]).toEqual([
+      'Date / Time', 'Receipt No.', 'Patient', 'Balance Before', 'Collection Amount',
+      'Remaining Balance', 'Status', 'Recorded By'
+    ]);
     expect(paymentTable?.[1].body).toHaveLength(4);
     expect(paymentTable?.[1].foot?.[0]?.[0]).toBe('TOTAL (active payments)');
-    expect(paymentTable?.[1].foot?.[0]?.[6]).toBe(formatCurrency(115000, 'MMK'));
-    // The PDF table carries the same per-receipt doctor commission as the log.
-    expect(paymentTable?.[1].body?.[0]?.[10]).toBe(formatCurrency(6000, 'MMK'));
-    expect(paymentTable?.[1].body?.[1]?.[10]).toBe(formatCurrency(3000, 'MMK'));
+    expect(paymentTable?.[1].foot?.[0]?.[4]).toBe(formatCurrency(115000, 'MMK'));
+    expect(paymentTable?.[1].body?.[0]?.[4]).toBe(formatCurrency(60000, 'MMK'));
+    expect(paymentTable?.[1].body?.[1]?.[4]).toBe(formatCurrency(30000, 'MMK'));
   });
 
 
