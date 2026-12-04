@@ -33,6 +33,31 @@ API path used by the application:
 Then deploy the application, create/edit one percentage doctor and one fixed
 doctor, process a controlled payment, and verify the ledger/report result.
 
+## Backfilling historical commission rows
+
+Commission rules live in the application (`utils/doctorCommissionLedger.ts`), so a
+rule change only reaches a patient when that patient is recalculated - which today
+happens on payment create/void, MLS save, and doctor rate changes. No admin screen
+recalculates every patient, so use the maintenance script for a full backfill:
+
+```bash
+npx tsx scripts/recalculateAllCommissions.ts --dry-run   # review the scope
+npx tsx scripts/recalculateAllCommissions.ts --yes       # apply
+```
+
+No `.env` file is required: without environment variables the script uses the
+project configured in `services/supabase.ts`. To target another project or use a
+service-role key (bypasses RLS), export:
+
+- `SUPABASE_URL`
+- `SUPABASE_SERVICE_ROLE_KEY` (preferred) or `SUPABASE_ANON_KEY`
+
+Narrow the run with `--location=<uuid>`, `--from=YYYY-MM-DD`, `--to=YYYY-MM-DD`,
+`--patients=<id,id>`, `--limit=<n>`, `--concurrency=<1-8>`, `--retries=<0-5>` and
+`--verbose`. The summary reports processed patients, ledger rows upserted/deleted,
+treatment earnings updated and per-patient errors. Recalculation diffs against
+stored rows, so an interrupted or repeated run only rewrites what actually changed.
+
 ## Rollback
 
 Roll back the application first. The added column is backward-compatible and

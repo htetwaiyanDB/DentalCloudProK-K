@@ -231,7 +231,7 @@ describe('doctor commission ledger', () => {
     expect(afterRateChange[0].earnings).toBe(15_000);
   });
 
-  it('deducts material cost once and distributes the base across partial payments', () => {
+  it('deducts material cost upfront from the earliest payment instead of pro-rata', () => {
     const treatments = [treatment({ cost: 300_000, materialCost: 50_000 })];
     const allocations = allocateCommissionablePayments(treatments, [
       { id: 'p1', patientId: 'patient-1', date: '2026-07-01', commissionableAmount: 30_000, treatmentIds: ['treatment-1'] },
@@ -242,19 +242,90 @@ describe('doctor commission ledger', () => {
     expect(entries).toEqual([
       expect.objectContaining({
         paymentId: 'p1',
-        materialDeduction: 11_538.46,
-        commissionBase: 18_461.54,
-        earnings: 1_846.15
+        materialDeduction: 30_000,
+        commissionBase: 0,
+        earnings: 0
       }),
       expect.objectContaining({
         paymentId: 'p2',
-        materialDeduction: 38_461.54,
-        commissionBase: 61_538.46,
-        earnings: 6_153.85
+        materialDeduction: 20_000,
+        commissionBase: 80_000,
+        earnings: 8_000
       })
     ]);
     expect(entries.reduce((sum, entry) => sum + entry.materialDeduction, 0)).toBe(50_000);
+    expect(entries.reduce((sum, entry) => sum + entry.commissionBase, 0)).toBe(80_000);
     expect(entries.reduce((sum, entry) => sum + entry.earnings, 0)).toBe(8_000);
+  });
+
+  it('rolls uncollected MLS over to the next payments without exceeding each allocation', () => {
+    const treatments = [treatment({ cost: 300_000, materialCost: 80_000 })];
+    const allocations = allocateCommissionablePayments(treatments, [
+      { id: 'p1', patientId: 'patient-1', date: '2026-07-01', commissionableAmount: 30_000, treatmentIds: ['treatment-1'] },
+      { id: 'p2', patientId: 'patient-1', date: '2026-07-02', commissionableAmount: 100_000, treatmentIds: ['treatment-1'] },
+      { id: 'p3', patientId: 'patient-1', date: '2026-07-03', commissionableAmount: 60_000, treatmentIds: ['treatment-1'] }
+    ]);
+    const entries = calculateCommissionLedgerEntries(treatments, allocations);
+
+    expect(entries).toEqual([
+      expect.objectContaining({ paymentId: 'p1', materialDeduction: 30_000, commissionBase: 0, earnings: 0 }),
+      expect.objectContaining({ paymentId: 'p2', materialDeduction: 50_000, commissionBase: 50_000, earnings: 5_000 }),
+      expect.objectContaining({ paymentId: 'p3', materialDeduction: 0, commissionBase: 60_000, earnings: 6_000 })
+    ]);
+    entries.forEach((entry) => {
+      expect(entry.materialDeduction).toBeLessThanOrEqual(entry.amount);
+      expect(entry.materialDeduction).toBeGreaterThanOrEqual(0);
+      expect(entry.commissionBase).toBeCloseTo(entry.amount - entry.materialDeduction, 2);
+    });
+    expect(entries.reduce((sum, entry) => sum + entry.materialDeduction, 0)).toBe(80_000);
+    expect(entries.reduce((sum, entry) => sum + entry.earnings, 0)).toBe(11_000);
+  });
+
+  it('clears the whole MLS from the first payment when that payment covers it at 40%', () => {
+    const treatments = [treatment({ cost: 300_000, materialCost: 20_000, commissionPercentage: 40 })];
+    const allocations = allocateCommissionablePayments(treatments, [
+      { id: 'p1', patientId: 'patient-1', date: '2026-07-01', commissionableAmount: 30_000, treatmentIds: ['treatment-1'] },
+      { id: 'p2', patientId: 'patient-1', date: '2026-07-02', commissionableAmount: 100_000, treatmentIds: ['treatment-1'] }
+    ]);
+    const entries = calculateCommissionLedgerEntries(treatments, allocations);
+
+    expect(entries).toEqual([
+      expect.objectContaining({ paymentId: 'p1', materialDeduction: 20_000, commissionBase: 10_000, earnings: 4_000 }),
+      expect.objectContaining({ paymentId: 'p2', materialDeduction: 0, commissionBase: 100_000, earnings: 40_000 })
+    ]);
+  });
+
+  it('earns nothing on a first payment fully absorbed by MLS at 100%', () => {
+    const treatments = [treatment({ cost: 300_000, materialCost: 50_000, commissionPercentage: 100 })];
+    const allocations = allocateCommissionablePayments(treatments, [
+      { id: 'p1', patientId: 'patient-1', date: '2026-07-01', commissionableAmount: 30_000, treatmentIds: ['treatment-1'] },
+      { id: 'p2', patientId: 'patient-1', date: '2026-07-02', commissionableAmount: 100_000, treatmentIds: ['treatment-1'] }
+    ]);
+    const entries = calculateCommissionLedgerEntries(treatments, allocations);
+
+    expect(entries).toEqual([
+      expect.objectContaining({ paymentId: 'p1', materialDeduction: 30_000, commissionBase: 0, earnings: 0 }),
+      expect.objectContaining({ paymentId: 'p2', materialDeduction: 20_000, commissionBase: 80_000, earnings: 80_000 })
+    ]);
+    expect(entries.reduce((sum, entry) => sum + entry.earnings, 0)).toBe(80_000);
+  });
+
+  it('applies the earliest-first MLS deduction in payment order regardless of input order', () => {
+    const treatments = [treatment({ cost: 300_000, materialCost: 50_000 })];
+    const allocations = [
+      { paymentId: 'p2', treatmentId: 'treatment-1', paymentDate: '2026-07-02', amount: 100_000 },
+      { paymentId: 'p1', treatmentId: 'treatment-1', paymentDate: '2026-07-01', amount: 30_000 }
+    ];
+    const entries = calculateCommissionLedgerEntries(treatments, allocations);
+
+    expect(entries.map((entry) => ({
+      paymentId: entry.paymentId,
+      materialDeduction: entry.materialDeduction,
+      commissionBase: entry.commissionBase
+    }))).toEqual([
+      { paymentId: 'p1', materialDeduction: 30_000, commissionBase: 0 },
+      { paymentId: 'p2', materialDeduction: 20_000, commissionBase: 80_000 }
+    ]);
   });
 
   it('falls back to zero instead of producing non-finite commission values', () => {
@@ -313,7 +384,7 @@ describe('doctor commission ledger', () => {
     });
   });
 
-  it('pools material costs once across treatments in a same-rate visit', () => {
+  it('deducts pooled material costs from the earliest entry first in a same-rate visit', () => {
     const treatments = [
       treatment({ id: 't1', cost: 100_000, materialCost: 80_000 }),
       treatment({ id: 't2', cost: 100_000, materialCost: 0 })
@@ -327,12 +398,34 @@ describe('doctor commission ledger', () => {
     }]);
     const entries = calculateCommissionLedgerEntries(treatments, allocations);
 
+    expect(entries.reduce((sum, entry) => sum + entry.materialDeduction, 0)).toBe(80_000);
     expect(entries.reduce((sum, entry) => sum + entry.commissionBase, 0)).toBe(120_000);
     expect(entries.reduce((sum, entry) => sum + entry.earnings, 0)).toBe(12_000);
     expect(entries).toEqual([
-      expect.objectContaining({ treatmentId: 't1', commissionBase: 60_000, earnings: 6_000 }),
-      expect.objectContaining({ treatmentId: 't2', commissionBase: 60_000, earnings: 6_000 })
+      expect.objectContaining({ treatmentId: 't1', materialDeduction: 80_000, commissionBase: 20_000, earnings: 2_000 }),
+      expect.objectContaining({ treatmentId: 't2', materialDeduction: 0, commissionBase: 100_000, earnings: 10_000 })
     ]);
+  });
+
+  it('pools same-rate visit MLS across installments and deducts it from the earliest ones', () => {
+    const treatments = [
+      treatment({ id: 't1', cost: 100_000, materialCost: 50_000 }),
+      treatment({ id: 't2', cost: 100_000, materialCost: 50_000 })
+    ];
+    const allocations = allocateCommissionablePayments(treatments, [
+      { id: 'p1', patientId: 'patient-1', date: '2026-07-01', commissionableAmount: 60_000, treatmentIds: ['t1', 't2'] },
+      { id: 'p2', patientId: 'patient-1', date: '2026-07-02', commissionableAmount: 140_000, treatmentIds: ['t1', 't2'] }
+    ]);
+    const entries = calculateCommissionLedgerEntries(treatments, allocations);
+
+    expect(entries).toEqual([
+      expect.objectContaining({ paymentId: 'p1', treatmentId: 't1', amount: 30_000, materialDeduction: 30_000, commissionBase: 0, earnings: 0 }),
+      expect.objectContaining({ paymentId: 'p1', treatmentId: 't2', amount: 30_000, materialDeduction: 30_000, commissionBase: 0, earnings: 0 }),
+      expect.objectContaining({ paymentId: 'p2', treatmentId: 't1', amount: 70_000, materialDeduction: 40_000, commissionBase: 30_000, earnings: 3_000 }),
+      expect.objectContaining({ paymentId: 'p2', treatmentId: 't2', amount: 70_000, materialDeduction: 0, commissionBase: 70_000, earnings: 7_000 })
+    ]);
+    expect(entries.reduce((sum, entry) => sum + entry.materialDeduction, 0)).toBe(100_000);
+    expect(entries.reduce((sum, entry) => sum + entry.earnings, 0)).toBe(10_000);
   });
 
   it('credits a special-doctor-cost visit to its main commission doctor', () => {

@@ -70,7 +70,8 @@ const toPercentageRate = (value: unknown): number => (
 // Percentage commission is paid only from the amount left after every cost
 // recorded for the treatment (both material and lab) has been recovered.
 // Applying this per payment also makes partial payments deterministic: the
-// cost is deducted once, from the earliest collected amount(s).
+// cost is deducted once, from the earliest collected amount(s), and never by
+// more than the amount that payment actually collected.
 const calculatePercentageCommissionBase = (
   allocatedPayment: number,
   remainingTreatmentCost: number
@@ -363,27 +364,21 @@ export const calculateCommissionLedgerEntries = (
           ? sum + toNonNegativeFiniteNumber(treatment.materialCost)
           : sum;
       }, 0);
-      const visitCollected = roundMoney(visitCandidates.reduce(
-        (sum, candidate) => sum + toNonNegativeFiniteNumber(candidate.amount),
-        0
-      ));
-      const visitCommissionBase = roundMoney(Math.max(0, visitCollected - visitMaterialCost));
-      const visitEarnings = roundMoney(visitCommissionBase * (rate / 100));
-      let distributedBase = 0;
-      let distributedEarnings = 0;
+      // The visit's pooled MLS is recovered upfront from the earliest collected
+      // payments instead of being spread pro-rata over every payment. A partial
+      // first receipt therefore carries the whole deduction (possibly earning
+      // nothing), and any MLS that still exceeds that receipt rolls over to the
+      // next one. `materialDeduction` always mirrors the deduction applied to
+      // that specific payment entry, so the stored ledger rows stay auditable.
+      let remainingMaterialCost = roundMoney(toNonNegativeFiniteNumber(visitMaterialCost));
 
-      visitCandidates.forEach((candidate, index) => {
+      visitCandidates.forEach((candidate) => {
         const { treatment, rate: _candidateRate, visitKey, ...allocation } = candidate;
-        const isLast = index === visitCandidates.length - 1;
-        const share = visitCollected > 0 ? candidate.amount / visitCollected : 0;
-        const commissionBase = isLast
-          ? roundMoney(visitCommissionBase - distributedBase)
-          : roundMoney(visitCommissionBase * share);
-        const earnings = isLast
-          ? roundMoney(visitEarnings - distributedEarnings)
-          : roundMoney(visitEarnings * share);
-        distributedBase = roundMoney(distributedBase + commissionBase);
-        distributedEarnings = roundMoney(distributedEarnings + earnings);
+        const { materialDeduction, commissionBase } = calculatePercentageCommissionBase(
+          candidate.amount,
+          remainingMaterialCost
+        );
+        remainingMaterialCost = roundMoney(remainingMaterialCost - materialDeduction);
 
         percentageRows.push({
           ...allocation,
@@ -393,9 +388,9 @@ export const calculateCommissionLedgerEntries = (
           visitKey,
           calculationMode: 'percentage',
           commissionRate: rate,
-          materialDeduction: roundMoney(Math.max(0, candidate.amount - commissionBase)),
+          materialDeduction,
           commissionBase,
-          earnings
+          earnings: roundMoney(commissionBase * (rate / 100))
         });
       });
       return;

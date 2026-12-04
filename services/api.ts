@@ -157,7 +157,19 @@ const sameLedgerMoney = (left: unknown, right: unknown): boolean => {
   return Math.abs(Number(left || 0) - Number(right || 0)) < 0.005;
 };
 
-export const recalculatePatientDoctorCommissions = async (patientId: string): Promise<void> => {
+// Reported back so maintenance tooling (scripts/recalculateAllCommissions.ts)
+// can print exactly how much work each patient needed. Callers that only await
+// the recalculation can keep ignoring the return value.
+export type CommissionRecalculationSummary = {
+  patientId: string;
+  treatmentsScanned: number;
+  entriesUpserted: number;
+  entriesDeleted: number;
+  treatmentsUpdated: number;
+  ledgerInstalled: boolean;
+};
+
+export const recalculatePatientDoctorCommissions = async (patientId: string): Promise<CommissionRecalculationSummary> => {
   let { data: treatmentRows, error: treatmentError }: { data: any[] | null; error: any } = await supabase
     .from('treatments')
     .select('id, location_id, patient_id, doctor_id, treatment_type_id, date, cost, doctor_earnings, commission_type_snapshot, commission_percentage_snapshot, commission_per_visit_snapshot, commission_source_snapshot, commission_snapshot_at, doctors(specialization, commission_type, commission_percentage, commission_per_visit)')
@@ -190,7 +202,16 @@ export const recalculatePatientDoctorCommissions = async (patientId: string): Pr
     treatmentError = fallback.error;
   }
   if (treatmentError) throw new Error(treatmentError.message);
-  if (!treatmentRows?.length) return;
+  if (!treatmentRows?.length) {
+    return {
+      patientId: String(patientId),
+      treatmentsScanned: 0,
+      entriesUpserted: 0,
+      entriesDeleted: 0,
+      treatmentsUpdated: 0,
+      ledgerInstalled: false
+    };
+  }
 
   const doctorIds = Array.from(new Set(treatmentRows
     .filter((row: any) => !row.commission_type_snapshot && row.treatment_type_id)
@@ -347,6 +368,8 @@ export const recalculatePatientDoctorCommissions = async (patientId: string): Pr
   }));
   const calculatedEntries = calculateCommissionLedgerEntries(treatments, allocations, existingEntries);
 
+  let entriesUpserted = 0;
+  let entriesDeleted = 0;
   if (ledgerInstalled) {
     const treatmentById = new Map(treatmentRows.map((row: any) => [row.id, row]));
     const desiredKeys = new Set(calculatedEntries.map((entry) => `${entry.paymentId}|${entry.treatmentId}`));
@@ -388,6 +411,7 @@ export const recalculatePatientDoctorCommissions = async (patientId: string): Pr
           earnings: entry.earnings
         })), { onConflict: 'payment_id,treatment_id' });
       if (error) throw new Error(error.message);
+      entriesUpserted = changedEntries.length;
     }
 
     const obsoleteIds = existingEntries
@@ -396,6 +420,7 @@ export const recalculatePatientDoctorCommissions = async (patientId: string): Pr
     if (obsoleteIds.length > 0) {
       const { error } = await supabase.from('doctor_commission_entries').delete().in('id', obsoleteIds);
       if (error) throw new Error(error.message);
+      entriesDeleted = obsoleteIds.length;
     }
   }
 
@@ -418,6 +443,14 @@ export const recalculatePatientDoctorCommissions = async (patientId: string): Pr
     if (error) throw new Error(error.message);
   });
 
+  return {
+    patientId: String(patientId),
+    treatmentsScanned: treatmentRows.length,
+    entriesUpserted,
+    entriesDeleted,
+    treatmentsUpdated: earningsChangedTreatments.length,
+    ledgerInstalled
+  };
 };
 
 const processPendingCommissionRecalculation = async (
@@ -3981,6 +4014,7 @@ export const api = {
         : await getDoctorEarningEntriesByTreatmentIds((data || []).map((rec: any) => rec.id));
       return (data || []).map((rec: any) => ({
         ...rec,
+        patientNote: rec.patient_note || null,
         standardCost: rec.standard_cost ?? null,
         discountAmount: Number(rec.discount_amount || 0),
         pricingNote: rec.pricing_note || null,
@@ -4409,6 +4443,7 @@ export const api = {
       treatment_type_id?: string;
       teeth: number[];
       description: string;
+      patientNote?: string;
       cost: number;
       standardCost?: number;
       discountAmount?: number;
@@ -4425,7 +4460,11 @@ export const api = {
       }
 
       const treatmentDate = getLocalISODate();
-      const { data: rpcResult, error } = await supabase.rpc('record_treatment_atomic', {
+      const patientNote = data.patientNote?.trim() || null;
+      if (patientNote && patientNote.length > 2000) {
+        throw new Error('Patient note must be 2000 characters or fewer.');
+      }
+      const { data: rpcResult, error } = await supabase.rpc(patientNote ? 'record_treatment_with_note_atomic' : 'record_treatment_atomic', {
         p_location_id: data.location_id,
         p_patient_id: data.patient_id,
         p_doctor_id: data.doctor_id || null,
@@ -4437,10 +4476,14 @@ export const api = {
         p_discount_amount: data.discountAmount ?? 0,
         p_pricing_note: data.pricingNote || null,
         p_medications: data.medications || [],
-        p_treatment_date: treatmentDate
+        p_treatment_date: treatmentDate,
+        ...(patientNote ? { p_patient_note: patientNote } : {})
       });
 
       if (error) {
+        if (patientNote && isMissingFunctionError(error, 'record_treatment_with_note_atomic')) {
+          throw new Error('Treatment notes are not installed. Apply the treatment patient notes migration before recording a note.');
+        }
         if (isMissingFunctionError(error, 'record_treatment_atomic')) {
           throw new Error('Atomic treatment recording is not installed. Apply the atomic clinical workflows migration before recording treatments.');
         }
@@ -4456,6 +4499,7 @@ export const api = {
         completed_appointment_ids: result.completed_appointment_ids || [],
         record: {
           ...result.record,
+          patientNote: result.record.patient_note || null,
           standardCost: result.record.standard_cost ?? null,
           doctorEarnings: Number(result.record.doctor_earnings || 0),
           discountAmount: Number(result.record.discount_amount || 0),

@@ -1,8 +1,18 @@
 import { createClient } from '@supabase/supabase-js';
 
 // Configuration with hardcoded keys to ensure immediate connectivity
-const SUPABASE_URL = 'https://vkknrwgqqcfcyjcaslyo.supabase.co';
-const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZra25yd2dxcWNmY3lqY2FzbHlvIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODUzOTA1NTksImV4cCI6MjEwMDk2NjU1OX0.WQoR45ZQKn3VGrUh6kBEB0f_SraYBdIxp6Li9fFFsQ8';
+const DEFAULT_SUPABASE_URL = 'https://vkknrwgqqcfcyjcaslyo.supabase.co';
+const DEFAULT_SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZra25yd2dxcWNmY3lqY2FzbHlvIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODUzOTA1NTksImV4cCI6MjEwMDk2NjU1OX0.WQoR45ZQKn3VGrUh6kBEB0f_SraYBdIxp6Li9fFFsQ8';
+
+// One-off maintenance scripts (see scripts/recalculateAllCommissions.ts) may
+// point this client at another project or use a service-role key by assigning
+// this global before the service layer is imported. The browser application
+// never assigns it, so deployed behaviour is unchanged.
+type SupabaseRuntimeConfig = { url?: string; key?: string };
+const runtimeConfig = (globalThis as typeof globalThis & { __SUPABASE_CONFIG__?: SupabaseRuntimeConfig }).__SUPABASE_CONFIG__;
+
+const SUPABASE_URL = String(runtimeConfig?.url || DEFAULT_SUPABASE_URL).trim();
+const SUPABASE_ANON_KEY = String(runtimeConfig?.key || DEFAULT_SUPABASE_ANON_KEY).trim();
 
 // ---------------------------------------------------------------------------
 // IMPORTANT: The app logs in with its OWN custom auth (users/patient_auth
